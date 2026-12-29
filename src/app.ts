@@ -248,7 +248,7 @@ export class App {
 
     getRemainingBytes(log: log): number {
         return log.files.reduce((acc, file) => {
-            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS || file.fileStatus === fileStatusEnum.ERROR) {
+            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS || file.fileStatus === fileStatusEnum.ERROR || file.fileStatus === fileStatusEnum.NOT_FOUND) {
                 return acc + file.sizeInBytes;
             }
             return acc;
@@ -364,6 +364,28 @@ export class App {
         await this.notifyWebhook(message);
     }
 
+    async waitForVolume(log?: log): Promise<boolean> {
+        const waitSec = (appConfig as any).waitForVolumeSec ?? 600;
+        this.logger.error("🧨 Source folder does not exist");
+        if (waitSec <= 0) {
+            return false;
+        }
+        this.logger.warning(`⏸️ Waiting up to ${waitSec}s for the volume to come back... (re-plug it if needed)`);
+        this.writeHeartbeat(log, { waitingForVolume: true });
+        await this.notifyWebhook(`⏸️ mr_late: source volume disappeared, waiting up to ${waitSec}s for it to return`);
+        const deadline = Date.now() + waitSec * 1000;
+        while (Date.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 5000));
+            if (fs.existsSync(appConfig.sourceFolder)) {
+                this.logger.info("✅ Source volume is back, resuming...");
+                await this.notifyWebhook("▶️ mr_late: source volume is back, resuming");
+                return true;
+            }
+        }
+        this.logger.error("🧨 Source volume did not come back in time, exiting...");
+        return false;
+    }
+
     scanForDuplicateFiles(log: log) {
         this.logger.warning("👀 Scanning for duplicate files...");
         const files = log.files;
@@ -465,8 +487,14 @@ export class App {
                 console.table({ ...this.getLogStats(log), ...this.getEta(log, startedAt) });
 
                 if (!fs.existsSync(appConfig.sourceFolder)) {
-                    this.logger.error("🧨 Source folder does not exist, exiting...");
-                    break;
+                    const back = await this.waitForVolume(log);
+                    if (!back) {
+                        break;
+                    }
+                    // volume returned: retry this file from the start
+                    file.fileStatus = fileStatusEnum.NOT_STARTED;
+                    i--;
+                    continue;
                 }
 
                 if (appConfig.delayBetweenCopies > 0) {
