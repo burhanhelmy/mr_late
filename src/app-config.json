@@ -6,5 +6,9 @@
     "maxBufferSize": 1048576000,
     "maxBwLimit": 5000,
     "bigFileSize": 1073741824,
-    "grabFileFromThisDate" : "2022-08-28T02:00:16.000Z"
+    "grabFileFromThisDate" : "2022-08-28T02:00:16.000Z",
+    "heartbeatIntervalSec": 10,
+    "stallTimeoutSec": 120,
+    "notifyWebhookUrl": "",
+    "notifyWebhookSecret": ""
 }

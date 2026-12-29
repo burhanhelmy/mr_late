@@ -2,6 +2,7 @@ import { execFile, spawn } from 'child_process';
 import readline from 'node:readline';
 import path from 'path';
 import * as fs from 'fs';
+import { createHmac } from 'crypto';
 import { file, fileStatusEnum } from './interfaces/file';
 import { readFileSync } from 'fs';
 import appConfig from './app-config.json';
@@ -15,6 +16,12 @@ export class App {
         input: process.stdin,
         output: process.stdout,
     });
+
+    heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    lastProgressAt: number = Date.now();
+    currentFile: string = '';
+    notifyWebhookUrl: string = process.env.MR_LATE_WEBHOOK_URL || (appConfig as any).notifyWebhookUrl || '';
+    notifyWebhookSecret: string = process.env.MR_LATE_WEBHOOK_SECRET || (appConfig as any).notifyWebhookSecret || '';
 
     init() {
 
@@ -272,6 +279,91 @@ export class App {
         };
     }
 
+    heartbeatPath(): string {
+        return path.join(appConfig.logsFolder, 'heartbeat.json');
+    }
+
+    writeHeartbeat(log?: log, extra: any = {}) {
+        try {
+            const data: any = {
+                timestamp: new Date().toISOString(),
+                pid: process.pid,
+                currentFile: this.currentFile,
+                lastProgressAt: new Date(this.lastProgressAt).toISOString(),
+            };
+            if (log) {
+                const files = log.files;
+                data.completedFiles = files.filter(f => f.fileStatus === fileStatusEnum.COMPLETED).length;
+                data.totalFiles = files.length;
+                data.doneBytes = files.reduce((acc, f) => f.fileStatus === fileStatusEnum.COMPLETED ? acc + f.sizeInBytes : acc, 0);
+                data.totalBytes = files.reduce((acc, f) => acc + f.sizeInBytes, 0);
+            }
+            Object.assign(data, extra);
+            fs.mkdirSync(appConfig.logsFolder, { recursive: true });
+            fs.writeFileSync(this.heartbeatPath(), JSON.stringify(data, null, 2));
+        } catch (e) {
+            // heartbeat failure must never stop the copy
+        }
+    }
+
+    startHeartbeat(log: log) {
+        this.stopHeartbeat();
+        const interval = ((appConfig as any).heartbeatIntervalSec || 10) * 1000;
+        this.writeHeartbeat(log);
+        this.heartbeatTimer = setInterval(() => this.writeHeartbeat(log), interval);
+    }
+
+    stopHeartbeat() {
+        if (this.heartbeatTimer) {
+            clearInterval(this.heartbeatTimer);
+            this.heartbeatTimer = null;
+        }
+    }
+
+    webhookSignature(body: string): string {
+        return 'sha256=' + createHmac('sha256', this.notifyWebhookSecret).update(body).digest('hex');
+    }
+
+    async notifyWebhook(message: string) {
+        if (!this.notifyWebhookUrl) {
+            return;
+        }
+        try {
+            const body = JSON.stringify({ message });
+            const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+            if (this.notifyWebhookSecret) {
+                headers['X-Hub-Signature-256'] = this.webhookSignature(body);
+            }
+            const fetchFn: any = (globalThis as any).fetch;
+            if (!fetchFn) {
+                this.logger.warning('No global fetch; skipping webhook');
+                return;
+            }
+            const res = await fetchFn(this.notifyWebhookUrl, { method: 'POST', headers, body });
+            this.logger.info(`📨 Webhook -> ${res.status}`);
+        } catch (error: any) {
+            this.logger.error(`Webhook failed: ${error?.message || error}`);
+        }
+    }
+
+    macNotification(title: string, message: string) {
+        if (process.platform !== 'darwin') return;
+        try {
+            const esc = (s: string) => s.replace(/["\\]/g, '\\$&');
+            execFile('osascript', ['-e', `display notification "${esc(message)}" with title "${esc(title)}" sound name "Basso"`], () => {});
+        } catch (e) {
+            // ignore
+        }
+    }
+
+    async alertStall(file: file, stalledForSec: number) {
+        const message = `🚨 mr_late STALLED on ${file.name} for ${stalledForSec}s (${file.path})`;
+        this.logger.error(message);
+        this.writeHeartbeat(undefined, { stalled: true, stalledForSec, currentFile: file.name });
+        this.macNotification('mr_late stalled', `${file.name} - no progress for ${stalledForSec}s`);
+        await this.notifyWebhook(message);
+    }
+
     scanForDuplicateFiles(log: log) {
         this.logger.warning("👀 Scanning for duplicate files...");
         const files = log.files;
@@ -347,6 +439,7 @@ export class App {
     async recoverAllFiles(log: log) {
         const files = log.files;
         const startedAt = Date.now();
+        this.startHeartbeat(log);
 
         const initialEta = this.estimateTimeByBwLimit(log);
         if (appConfig.maxBwLimit > 0) {
@@ -382,7 +475,12 @@ export class App {
                 }
             }
         }
-        this.logger.info(`✅ Recovery completed in ${this.formatDuration((Date.now() - startedAt) / 1000)}`);
+        const elapsed = this.formatDuration((Date.now() - startedAt) / 1000);
+        this.stopHeartbeat();
+        this.writeHeartbeat(log, { finished: true });
+        this.logger.info(`✅ Recovery completed in ${elapsed}`);
+        const finalStats = this.getLogStats(log);
+        await this.notifyWebhook(`✅ mr_late finished: ${finalStats.completedFiles}/${finalStats.totalFiles} files, ${finalStats.completedSize} in ${elapsed}`);
         this.rl.close();
     }
 
@@ -471,8 +569,37 @@ export class App {
             args.push('--', file.path, destinationPath);
 
             const rsyncProcess = spawn('/usr/bin/rsync', args);
+            this.currentFile = file.name;
+            this.lastProgressAt = Date.now();
+
+            let lastSize = 0;
+            let stallReported = false;
+            const stallTimeoutMs = ((appConfig as any).stallTimeoutSec || 120) * 1000;
+            const stallMonitor = setInterval(() => {
+                try {
+                    if (fs.existsSync(destinationPath)) {
+                        const st = fs.statSync(destinationPath);
+                        if (st.size !== lastSize) {
+                            lastSize = st.size;
+                            this.lastProgressAt = Date.now();
+                        }
+                    }
+                } catch (e) {
+                    // ignore stat errors
+                }
+                const stalledMs = Date.now() - this.lastProgressAt;
+                if (!stallReported && stalledMs > stallTimeoutMs) {
+                    stallReported = true;
+                    this.alertStall(file, Math.round(stalledMs / 1000)).catch(() => {});
+                    try { rsyncProcess.kill('SIGTERM'); } catch (e) { /* ignore */ }
+                    const hardKill = setTimeout(() => { try { rsyncProcess.kill('SIGKILL'); } catch (e) { /* ignore */ } }, 15000);
+                    if (typeof (hardKill as any).unref === 'function') { (hardKill as any).unref(); }
+                }
+            }, 5000);
+            if (typeof (stallMonitor as any).unref === 'function') { (stallMonitor as any).unref(); }
 
             rsyncProcess.stdout.on('data', (data) => {
+                this.lastProgressAt = Date.now();
                 this.logger.info(`🎲 ${data}`);
             });
 
@@ -483,6 +610,7 @@ export class App {
             });
 
             rsyncProcess.on('error', (error: Error) => {
+                clearInterval(stallMonitor);
                 this.logger.error(`Failed to start rsync: ${error.message}`);
                 file.fileStatus = fileStatusEnum.ERROR;
                 file.note = error.message;
@@ -490,15 +618,18 @@ export class App {
             });
 
             // Handle process exit
-            rsyncProcess.on('close', (code) => {
-                this.logger.info(`✅ rsync process exited with code ${code}`);
+            rsyncProcess.on('close', (code: number | null, signal: string | null) => {
+                clearInterval(stallMonitor);
+                this.logger.info(`✅ rsync process exited with code ${code}${signal ? ` signal ${signal}` : ''}`);
                 if (code === 0) {
                     this.logger.info(`💰 File copied successfully: ${file.name}`);
                     file.fileStatus = fileStatusEnum.COMPLETED;
                     resolve(file);
                 } else {
                     file.fileStatus = fileStatusEnum.ERROR;
-                    if (stderrText.trim()) {
+                    if (stallReported) {
+                        file.note = 'stalled';
+                    } else if (stderrText.trim()) {
                         file.note = stderrText.trim().slice(0, 1000);
                     }
                     reject(file);

@@ -23,6 +23,11 @@ I'm facing an issue with my ssd when I try to copy large number of files with no
 - Files under 1 MB are never throttled, 1 MB to 1 GB get `maxBwLimit * 1.5`, larger files get `maxBwLimit`
 - Progress output is only emitted when stdout is a TTY
 
+## Heartbeat and stall alerts
+- every `heartbeatIntervalSec` (default 10s) the app writes `logs/heartbeat.json` with current file, completed/total files, bytes, `lastProgressAt`
+- if a file shows no progress for `stallTimeoutSec` (default 120s), the app logs STALLED, shows a macOS notification, POSTs an alert to `notifyWebhookUrl` (signed with `notifyWebhookSecret` as `X-Hub-Signature-256: sha256=...`), then kills the hung rsync and continues
+- env vars `MR_LATE_WEBHOOK_URL` and `MR_LATE_WEBHOOK_SECRET` override the config values
+
 ## Security notes
 - `find` is run with `execFile` (no shell interpolation of paths)
 - File paths are validated to be inside `sourceFolder` before copying
