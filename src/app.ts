@@ -248,7 +248,7 @@ export class App {
 
     getRemainingBytes(log: log): number {
         return log.files.reduce((acc, file) => {
-            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS) {
+            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS || file.fileStatus === fileStatusEnum.ERROR) {
                 return acc + file.sizeInBytes;
             }
             return acc;
@@ -450,7 +450,7 @@ export class App {
 
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
-            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS) {
+            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS || file.fileStatus === fileStatusEnum.ERROR) {
 
                 try {
                     file.fileStatus = fileStatusEnum.IN_PROGRESS;
