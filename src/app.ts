@@ -163,6 +163,10 @@ export class App {
             logData = this.sortFileFromLatestToOldest(logData);
             logData = this.sortFileFromSmallToLarge(logData);
 
+            // recompute totals after the date filter so the log header matches the files list
+            logData.totalFiles = logData.files.length;
+            logData.totalSize = (logData.files.reduce((acc, f) => acc + f.sizeInBytes, 0) / (1024 * 1024 * 1024)).toFixed(2) + "GB";
+
             this.logger.warning("⏳ Writing logs to file...");
             fs.writeFileSync(path.join(logsFolder, fileName), JSON.stringify(logData, null, 2));
             this.logger.info("✅ Log file written successfully");
