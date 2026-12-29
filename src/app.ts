@@ -28,9 +28,10 @@ export class App {
         this.rl.question(menuOptionText, (option: String) => {
             switch (option) {
                 case '1':
-                    this.scanFiles();
-                    console.clear();
-                    this.init();
+                    this.scanFiles(() => {
+                        console.clear();
+                        this.init();
+                    });
                     break;
                 case '2':
                     this.selectLog();
@@ -82,11 +83,12 @@ export class App {
         return log;
     }
 
-    scanFiles() {
+    scanFiles(onDone?: () => void) {
         const sourceFolder = appConfig.sourceFolder;
 
         if (sourceFolder === '' || !fs.existsSync(sourceFolder)) {
             this.logger.error(" Source folder does not exist, exiting. Please update app-config.json");
+            onDone?.();
             return;
         }
 
@@ -96,6 +98,7 @@ export class App {
         }, (err, stdout) => {
             if (err) {
                 this.logger.error(`Error: ${err}`);
+                onDone?.();
                 return;
             }
 
@@ -149,6 +152,7 @@ export class App {
             this.logger.warning("⏳ Writing logs to file...");
             fs.writeFileSync(path.join(logsFolder, fileName), JSON.stringify(logData, null, 2));
             this.logger.info("✅ Log file written successfully");
+            onDone?.();
         });
     }
 
