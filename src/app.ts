@@ -109,9 +109,16 @@ export class App {
                 return;
             }
 
-            const lines = stdout
+            let lines = stdout
                 .split('\0')
                 .filter((line: string) => line !== '' && !/\.(DS_Store|aae)$/i.test(line));
+
+            const includeExtensions = ((appConfig as any).includeExtensions || [])
+                .map((ext: string) => String(ext).toLowerCase().replace(/^\./, ''))
+                .filter((ext: string) => ext !== '');
+            if (includeExtensions.length > 0) {
+                lines = lines.filter((line: string) => includeExtensions.includes(path.extname(line).toLowerCase().slice(1)));
+            }
 
             var files: file[] = [];
 

@@ -17,6 +17,8 @@ I'm facing an issue with my ssd when I try to copy large number of files with no
 - `maxBwLimit`: throttle in KB/s for large files. `0` = no limit
 - `delayBetweenCopies`: pause in ms between files. `0` = no pause
 - `grabFileFromThisDate`: only copy files created on/after this date; empty = all files
+- `includeExtensions`: only copy these extensions, e.g. `["jpg","jpeg","heic","png","mov","mp4"]`; empty = all files
+- `stallTimeoutSec`: how long a file may show no progress before it is killed and reported (lower = skip bad areas faster)
 
 ## Speed tuning
 - `maxBwLimit: 0` and `delayBetweenCopies: 0` gives full speed (use only if the drive behaves)

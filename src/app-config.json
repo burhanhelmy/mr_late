@@ -11,5 +11,6 @@
     "stallTimeoutSec": 120,
     "notifyWebhookUrl": "",
     "notifyWebhookSecret": "",
-    "waitForVolumeSec": 600
+    "waitForVolumeSec": 600,
+    "includeExtensions": []
 }
