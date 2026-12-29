@@ -9,6 +9,7 @@ I'm facing an issue with my ssd when I try to copy large number of files with no
 - Custom copy speed process
 - Stateful copy process to stop and resume
 - Filtering date of files to copy
+- Live progress with ETA (elapsed time, average speed, remaining size, estimated completion)
 
 
 ## Disclaimer

@@ -214,6 +214,53 @@ export class App {
         };
     }
 
+    formatDuration(seconds: number): string {
+        if (!isFinite(seconds) || seconds <= 0) {
+            return '0s';
+        }
+        const h = Math.floor(seconds / 3600);
+        const m = Math.floor((seconds % 3600) / 60);
+        const s = Math.floor(seconds % 60);
+        const parts: string[] = [];
+        if (h > 0) parts.push(`${h}h`);
+        if (m > 0) parts.push(`${m}m`);
+        parts.push(`${s}s`);
+        return parts.join(' ');
+    }
+
+    getRemainingBytes(log: log): number {
+        return log.files.reduce((acc, file) => {
+            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS) {
+                return acc + file.sizeInBytes;
+            }
+            return acc;
+        }, 0);
+    }
+
+    estimateTimeByBwLimit(log: log): number {
+        const remaining = this.getRemainingBytes(log);
+        if (appConfig.maxBwLimit <= 0) {
+            return 0;
+        }
+        return remaining / (appConfig.maxBwLimit * 1024);
+    }
+
+    getEta(log: log, startedAtMs: number) {
+        const elapsedSeconds = Math.max(0, (Date.now() - startedAtMs) / 1000);
+        const remainingBytes = this.getRemainingBytes(log);
+        const doneBytes = log.files.reduce((acc, file) => {
+            return file.fileStatus === fileStatusEnum.COMPLETED ? acc + file.sizeInBytes : acc;
+        }, 0);
+        const speedBps = elapsedSeconds > 0 ? doneBytes / elapsedSeconds : 0;
+        const etaSeconds = speedBps > 0 ? remainingBytes / speedBps : 0;
+        return {
+            elapsed: this.formatDuration(elapsedSeconds),
+            speed: speedBps > 0 ? `${(speedBps / 1024 / 1024).toFixed(2)}MB/s` : 'N/A',
+            remaining: `${(remainingBytes / 1024 / 1024 / 1024).toFixed(2)}GB`,
+            eta: speedBps > 0 ? this.formatDuration(etaSeconds) : 'N/A',
+        };
+    }
+
     scanForDuplicateFiles(log: log) {
         this.logger.warning("👀 Scanning for duplicate files...");
         const files = log.files;
@@ -277,6 +324,11 @@ export class App {
 
     async recoverAllFiles(log: log) {
         const files = log.files;
+        const startedAt = Date.now();
+
+        const initialEta = this.estimateTimeByBwLimit(log);
+        this.logger.info(`⏱️ Estimated time to finish: ${this.formatDuration(initialEta)} (${(this.getRemainingBytes(log) / 1024 / 1024 / 1024).toFixed(2)}GB at ${appConfig.maxBwLimit}KB/s)`);
+
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
             if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS) {
@@ -291,19 +343,20 @@ export class App {
                     this.logger.error(`🧨 Error recovering file: ${file.name}`);
                 }
 
+                console.table({ ...this.getLogStats(log), ...this.getEta(log, startedAt) });
+
                 if (!fs.existsSync(appConfig.sourceFolder)) {
                     this.logger.error("🧨 Source folder does not exist, exiting...");
                     break;
                 }
 
                 if (appConfig.delayBetweenCopies > 0) {
-                    console.table(this.getLogStats(log));
                     this.logger.info(`😴 Delaying for ${appConfig.delayBetweenCopies}ms`);
                     await new Promise(resolve => setTimeout(resolve, appConfig.delayBetweenCopies));
                 }
             }
         }
-        this.logger.info("✅ Recovery completed");
+        this.logger.info(`✅ Recovery completed in ${this.formatDuration((Date.now() - startedAt) / 1000)}`);
         this.rl.close();
     }
 
@@ -323,7 +376,11 @@ export class App {
         if (!appConfig.grabFileFromThisDate) {
             return log;
         }
-        const date = new Date();
+        const date = new Date(appConfig.grabFileFromThisDate);
+        if (isNaN(date.getTime())) {
+            this.logger.warning(`Invalid grabFileFromThisDate: ${appConfig.grabFileFromThisDate}, skipping date filter`);
+            return log;
+        }
         const files = log.files;
         const filteredFiles = files.filter((file) => {
             if (file.createdDate) {
@@ -331,9 +388,6 @@ export class App {
             }
             return false;
         });
-        console.log('====================================');
-        console.log(files.length, filteredFiles.length);
-        console.log('====================================');
         log.files = filteredFiles;
         return log;
     }
