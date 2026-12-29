@@ -11,6 +11,22 @@ I'm facing an issue with my ssd when I try to copy large number of files with no
 - Filtering date of files to copy
 - Live progress with ETA (elapsed time, average speed, remaining size, estimated completion)
 
+## Configuration (src/app-config.json)
+- `sourceFolder`: folder to scan (e.g. `/Volumes/SSD`)
+- `destinationFolder`: where files are copied (e.g. `/Volumes/HDD/recovered`)
+- `maxBwLimit`: throttle in KB/s for large files. `0` = no limit
+- `delayBetweenCopies`: pause in ms between files. `0` = no pause
+- `grabFileFromThisDate`: only copy files created on/after this date; empty = all files
+
+## Speed tuning
+- `maxBwLimit: 0` and `delayBetweenCopies: 0` gives full speed (use only if the drive behaves)
+- Files under 1 MB are never throttled, 1 MB to 1 GB get `maxBwLimit * 1.5`, larger files get `maxBwLimit`
+- Progress output is only emitted when stdout is a TTY
+
+## Security notes
+- `find` is run with `execFile` (no shell interpolation of paths)
+- File paths are validated to be inside `sourceFolder` before copying
+- rsync is invoked with `--` so file names cannot be parsed as options
 
 ## Disclaimer
 This software is still in development and not recommended to use in production environment. Use at your own risk. It only tested on MacOS.

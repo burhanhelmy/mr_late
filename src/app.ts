@@ -1,4 +1,4 @@
-import { exec, spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import readline from 'node:readline';
 import path from 'path';
 import * as fs from 'fs';
@@ -91,7 +91,7 @@ export class App {
         }
 
         this.logger.warning(`👀 Scanning...`);
-        exec(`find ${sourceFolder} -type f | grep -vE '\.(DS_Store|aae)$'`, {
+        execFile('find', [sourceFolder, '-type', 'f', '-print0'], {
             maxBuffer: appConfig.maxBufferSize
         }, (err, stdout) => {
             if (err) {
@@ -99,7 +99,9 @@ export class App {
                 return;
             }
 
-            const lines = stdout.split('\n').filter(line => line !== '');
+            const lines = stdout
+                .split('\0')
+                .filter((line: string) => line !== '' && !/\.(DS_Store|aae)$/i.test(line));
 
             var files: file[] = [];
 
@@ -128,7 +130,7 @@ export class App {
             const logsFolder = appConfig.logsFolder;
 
             if (!fs.existsSync(logsFolder)) {
-                fs.mkdirSync(logsFolder);
+                fs.mkdirSync(logsFolder, { recursive: true });
             }
 
             const fileName = Date.now() + '.json';
@@ -145,28 +147,33 @@ export class App {
             logData = this.sortFileFromSmallToLarge(logData);
 
             this.logger.warning("⏳ Writing logs to file...");
-            fs.createWriteStream(`${logsFolder + '/' + fileName}`, { flags: 'a' }).write(JSON.stringify(logData, null, 2));
+            fs.writeFileSync(path.join(logsFolder, fileName), JSON.stringify(logData, null, 2));
             this.logger.info("✅ Log file written successfully");
         });
     }
 
     getBwLimit(file: file): number {
-        const fileSize = file.size;
-        let bwLimit = appConfig.maxBwLimit;
-        if (fileSize.includes('GB')) {
-            bwLimit = appConfig.maxBwLimit;
-        } else if (fileSize.includes('KB')) {
-            bwLimit = 0;
-        } else if (fileSize.includes('MB')) {
-            bwLimit = appConfig.maxBwLimit * 1.5;
+        if (appConfig.maxBwLimit <= 0) {
+            return 0; // unlimited
         }
-        return bwLimit;
+        if (file.sizeInBytes < 1024 * 1024) {
+            return 0; // tiny files: no point throttling
+        }
+        if (file.sizeInBytes < 1024 * 1024 * 1024) {
+            return Math.round(appConfig.maxBwLimit * 1.5);
+        }
+        return appConfig.maxBwLimit;
     }
 
     listAllLogs() {
         const logsFolder = appConfig.logsFolder;
-        const files = fs.readdirSync(logsFolder);
+        if (!fs.existsSync(logsFolder)) {
+            this.logger.warning("No logs folder yet. Choose option [1] to generate one.");
+            return [];
+        }
+        const files = fs.readdirSync(logsFolder).filter((f: string) => f.endsWith('.json'));
         console.table(files);
+        return files;
     }
 
     getLogStats(log: log) {
@@ -198,9 +205,9 @@ export class App {
 
         const completedSizeInGB = (completedSize / (1024 * 1024 * 1024)).toFixed(2) + "GB";
         const notStartedSizeInGB = (notStartedSize / (1024 * 1024 * 1024)).toFixed(2) + "GB";
-        const recoverPercentage = ((completedFiles / totalFiles) * 100).toFixed(2) + "%";
+        const recoverPercentage = (totalFiles > 0 ? ((completedFiles / totalFiles) * 100).toFixed(2) : '0.00') + "%";
         const totalSizeInGB = (totalSize / (1024 * 1024 * 1024)).toFixed(2) + "GB";
-        const errorRatePercentage = ((errorRate / totalFiles) * 100).toFixed(2) + "%";
+        const errorRatePercentage = (totalFiles > 0 ? ((errorRate / totalFiles) * 100).toFixed(2) : '0.00') + "%";
 
         return {
             recoverPercentage,
@@ -293,19 +300,30 @@ export class App {
     }
 
     selectLog() {
-        this.listAllLogs();
+        const files = this.listAllLogs();
+        if (!files || files.length === 0) {
+            this.rl.close();
+            return;
+        }
         this.rl.question('Select log [index]: ', (logFileIndex: string) => {
             const logsFolder = appConfig.logsFolder;
-            const files = fs.readdirSync(logsFolder);
+            const index = Number(logFileIndex);
 
-            if (parseInt(logFileIndex) + 1 > files.length) {
+            if (!Number.isInteger(index) || index < 0 || index >= files.length) {
                 this.logger.error("Invalid log index, enter a valid index");
                 this.selectLog();
                 return;
             }
 
-            const logFile = files[parseInt(logFileIndex)];
-            const logData = JSON.parse(readFileSync(`${logsFolder}/${logFile}`, 'utf-8')) as log;
+            const logFile = files[index];
+            let logData: log;
+            try {
+                logData = JSON.parse(readFileSync(path.join(logsFolder, logFile), 'utf-8')) as log;
+            } catch (error) {
+                this.logger.error(`Failed to read log file: ${logFile}`);
+                this.selectLog();
+                return;
+            }
             console.table(this.getLogStats(logData));
             this.recoveryConfirmation(logData);
         });
@@ -327,7 +345,11 @@ export class App {
         const startedAt = Date.now();
 
         const initialEta = this.estimateTimeByBwLimit(log);
-        this.logger.info(`⏱️ Estimated time to finish: ${this.formatDuration(initialEta)} (${(this.getRemainingBytes(log) / 1024 / 1024 / 1024).toFixed(2)}GB at ${appConfig.maxBwLimit}KB/s)`);
+        if (appConfig.maxBwLimit > 0) {
+            this.logger.info(`⏱️ Estimated time to finish: ${this.formatDuration(initialEta)} (${(this.getRemainingBytes(log) / 1024 / 1024 / 1024).toFixed(2)}GB at ${appConfig.maxBwLimit}KB/s)`);
+        } else {
+            this.logger.info(`⏱️ No bandwidth limit (maxBwLimit=0); ${(this.getRemainingBytes(log) / 1024 / 1024 / 1024).toFixed(2)}GB remaining`);
+        }
 
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
@@ -400,12 +422,27 @@ export class App {
     }
 
 
+    isPathInside(filePath: string, folder: string): boolean {
+        const resolvedFolder = path.resolve(folder);
+        const resolvedFile = path.resolve(filePath);
+        return resolvedFile === resolvedFolder || resolvedFile.startsWith(resolvedFolder + path.sep);
+    }
+
     recoverFile(file: file): Promise<file> {
         return new Promise((resolve, reject) => {
             if (!fs.existsSync(file.path)) {
                 this.logger.error("File does not exist, skipping...");
                 file.fileStatus = fileStatusEnum.NOT_FOUND;
                 reject(file);
+                return;
+            }
+
+            if (!this.isPathInside(file.path, appConfig.sourceFolder)) {
+                this.logger.error(`Refusing to copy file outside source folder: ${file.path}`);
+                file.fileStatus = fileStatusEnum.ERROR;
+                file.note = 'file path outside sourceFolder';
+                reject(file);
+                return;
             }
 
             const destinationFolder = appConfig.destinationFolder;
@@ -414,23 +451,36 @@ export class App {
 
             if (!fs.existsSync(destinationFolder)) {
                 this.logger.info("Destination folder does not exist, creating it...");
-                fs.mkdirSync(destinationFolder);
+                fs.mkdirSync(destinationFolder, { recursive: true });
             }
 
             const bwLimit = this.getBwLimit(file);
+            const args = ['--times', '--inplace'];
+            if (process.stdout.isTTY) {
+                args.push('--progress');
+            }
+            if (bwLimit > 0) {
+                args.push(`--bwlimit=${bwLimit}`);
+            }
+            args.push('--', file.path, destinationFolder);
 
-            const rsyncProcess = spawn('/usr/bin/rsync', ['--times', '--progress', '--inplace', `--bwlimit=${appConfig.maxBwLimit}`, file.path, `${destinationFolder}`]);
+            const rsyncProcess = spawn('/usr/bin/rsync', args);
 
             rsyncProcess.stdout.on('data', (data) => {
                 this.logger.info(`🎲 ${data}`);
             });
 
-            // Capture stderr data (includes progress updates)
+            let stderrText = '';
             rsyncProcess.stderr.on('data', (data) => {
-                this.logger.error(`stderr: ${data}`);
+                stderrText += data.toString();
+                this.logger.warning(`stderr: ${data}`);
+            });
+
+            rsyncProcess.on('error', (error: Error) => {
+                this.logger.error(`Failed to start rsync: ${error.message}`);
                 file.fileStatus = fileStatusEnum.ERROR;
-                file.note = data.toString();
-                reject(data);
+                file.note = error.message;
+                reject(file);
             });
 
             // Handle process exit
@@ -440,6 +490,12 @@ export class App {
                     this.logger.info(`💰 File copied successfully: ${file.name}`);
                     file.fileStatus = fileStatusEnum.COMPLETED;
                     resolve(file);
+                } else {
+                    file.fileStatus = fileStatusEnum.ERROR;
+                    if (stderrText.trim()) {
+                        file.note = stderrText.trim().slice(0, 1000);
+                    }
+                    reject(file);
                 }
             });
 
