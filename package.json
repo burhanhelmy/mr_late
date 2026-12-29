@@ -18,9 +18,10 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx src/index.ts",
     "prod": "tsc && node compiled/index.js",
-    "compile": "tsc"
+    "compile": "tsc",
+    "dev:watch": "tsx watch src/index.ts"
   },
   "author": "",
   "license": "ISC",
