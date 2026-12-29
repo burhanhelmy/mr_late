@@ -478,6 +478,25 @@ export class App {
         const startedAt = Date.now();
         this.startHeartbeat(log);
 
+        if (this.notifyWebhookUrl) {
+            this.logger.info(`Webhook notifications -> ${this.notifyWebhookUrl}`);
+        } else {
+            this.logger.warning('Webhook not configured (notifyWebhookUrl empty): no completion/stall notifications will be sent');
+        }
+
+        const signalHandler = async (sig: string) => {
+            this.logger.warning(`⏹️ Interrupted (${sig})`);
+            this.stopHeartbeat();
+            this.writeHeartbeat(log, { interrupted: true });
+            await this.notifyWebhook(`⏹️ mr_late interrupted (${sig}) after ${this.getLogStats(log).completedFiles}/${log.files.length} files`);
+            process.exit(130);
+        };
+        process.once('SIGINT', () => signalHandler('SIGINT'));
+        process.once('SIGTERM', () => signalHandler('SIGTERM'));
+        if (this.rl) {
+            this.rl.once('SIGINT', () => signalHandler('SIGINT'));
+        }
+
         const initialEta = this.estimateTimeByBwLimit(log);
         if (appConfig.maxBwLimit > 0) {
             this.logger.info(`⏱️ Estimated time to finish: ${this.formatDuration(initialEta)} (${(this.getRemainingBytes(log) / 1024 / 1024 / 1024).toFixed(2)}GB at ${appConfig.maxBwLimit}KB/s)`);
@@ -531,8 +550,8 @@ export class App {
         this.stopHeartbeat();
         this.writeHeartbeat(log, { finished: true });
         this.logger.info(`✅ Recovery completed in ${elapsed}`);
-        const finalStats = this.getLogStats(log);
-        await this.notifyWebhook(`✅ mr_late finished: ${finalStats.completedFiles}/${finalStats.totalFiles} files, ${finalStats.completedSize} in ${elapsed}`);
+        const finalStats: any = this.getLogStats(log);
+        await this.notifyWebhook(`✅ mr_late finished: ${finalStats.completedFiles}/${finalStats.totalFiles} files, ${finalStats.completedSize} in ${elapsed} (skipped ${finalStats.skippedFiles ?? 0})`);
         this.rl.close();
     }
 
