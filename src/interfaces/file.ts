@@ -6,6 +6,7 @@ export interface file {
     fileStatus: fileStatusEnum;
     createdDate: Date | undefined;
     note?: string | undefined;
+    attempts?: number | undefined;
 }
 
 export enum fileStatusEnum {
@@ -13,5 +14,6 @@ export enum fileStatusEnum {
     IN_PROGRESS = 'IN_PROGRESS',
     COMPLETED = 'COMPLETED',
     ERROR = 'ERROR',
-    NOT_FOUND = 'NOT_FOUND'
+    NOT_FOUND = 'NOT_FOUND',
+    SKIPPED = 'SKIPPED'
 }

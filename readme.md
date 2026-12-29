@@ -19,6 +19,7 @@ I'm facing an issue with my ssd when I try to copy large number of files with no
 - `grabFileFromThisDate`: only copy files created on/after this date; empty = all files
 - `includeExtensions`: only copy these extensions, e.g. `["jpg","jpeg","heic","png","mov","mp4"]`; empty = all files
 - `stallTimeoutSec`: how long a file may show no progress before it is killed and reported (lower = skip bad areas faster)
+- `maxAttempts`: how many times a failing file is retried before it is marked SKIPPED (stops a bad sector from looping the USB reset/replug cycle forever)
 
 ## Speed tuning
 - `maxBwLimit: 0` and `delayBetweenCopies: 0` gives full speed (use only if the drive behaves)

@@ -204,6 +204,7 @@ export class App {
         let completedSize = 0;
         let notStartedSize = 0;
         let errorRate = 0;
+        let skippedFiles = 0;
 
         for (let i = 0; i < logFiles.length; i++) {
             const file = logFiles[i];
@@ -218,6 +219,8 @@ export class App {
                 notStartedSize += file.sizeInBytes;
             } else if (file.fileStatus === fileStatusEnum.ERROR) {
                 errorRate++;
+            } else if (file.fileStatus === fileStatusEnum.SKIPPED) {
+                skippedFiles++;
             }
         }
 
@@ -230,6 +233,7 @@ export class App {
         return {
             recoverPercentage,
             errorRatePercentage,
+            skippedFiles,
             totalFiles,
             completedFiles,
             notStartedFiles,
@@ -479,7 +483,16 @@ export class App {
 
         for (let i = 0; i < files.length; i++) {
             const file = files[i];
-            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS || file.fileStatus === fileStatusEnum.ERROR) {
+            if (file.fileStatus === fileStatusEnum.NOT_STARTED || file.fileStatus === fileStatusEnum.IN_PROGRESS || file.fileStatus === fileStatusEnum.ERROR || file.fileStatus === fileStatusEnum.NOT_FOUND) {
+
+                const maxAttempts = (appConfig as any).maxAttempts ?? 2;
+                file.attempts = (file.attempts || 0) + 1;
+                if (file.attempts > maxAttempts) {
+                    file.fileStatus = fileStatusEnum.SKIPPED;
+                    this.saveLog(log);
+                    console.table({ ...this.getLogStats(log), ...this.getEta(log, startedAt) });
+                    continue;
+                }
 
                 try {
                     file.fileStatus = fileStatusEnum.IN_PROGRESS;

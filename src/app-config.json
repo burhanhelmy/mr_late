@@ -12,5 +12,6 @@
     "notifyWebhookUrl": "",
     "notifyWebhookSecret": "",
     "waitForVolumeSec": 600,
-    "includeExtensions": []
+    "includeExtensions": [],
+    "maxAttempts": 2
 }
