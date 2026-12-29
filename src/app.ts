@@ -450,12 +450,14 @@ export class App {
             }
 
             const destinationFolder = appConfig.destinationFolder;
+            const relativePath = path.relative(path.resolve(appConfig.sourceFolder), path.resolve(file.path));
+            const destinationPath = path.join(destinationFolder, relativePath);
 
-            this.logger.info(`Copying ${file.size} file: ${file.path} to ${destinationFolder}`);
+            this.logger.info(`Copying ${file.size} file: ${file.path} to ${destinationPath}`);
 
-            if (!fs.existsSync(destinationFolder)) {
+            if (!fs.existsSync(path.dirname(destinationPath))) {
                 this.logger.info("Destination folder does not exist, creating it...");
-                fs.mkdirSync(destinationFolder, { recursive: true });
+                fs.mkdirSync(path.dirname(destinationPath), { recursive: true });
             }
 
             const bwLimit = this.getBwLimit(file);
@@ -466,7 +468,7 @@ export class App {
             if (bwLimit > 0) {
                 args.push(`--bwlimit=${bwLimit}`);
             }
-            args.push('--', file.path, destinationFolder);
+            args.push('--', file.path, destinationPath);
 
             const rsyncProcess = spawn('/usr/bin/rsync', args);
 
